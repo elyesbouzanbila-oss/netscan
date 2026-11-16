@@ -1,5 +1,5 @@
 [project]
-name = "random-bs"
+name = "irs-netscan"
 version = "0.1.0"
 description = "Dependency-free local network inventory scanner for Windows (ICMP + ARP)"
 readme = "README.md"
@@ -10,8 +10,8 @@ requires-python = ">=3.14"
 dependencies = []
 
 [project.scripts]
-random-bs = "random_bs:main"
-netscan = "random_bs:main"
+irs-netscan = "irs_netscan:main"
+netscan = "irs_netscan:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

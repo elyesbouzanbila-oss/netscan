@@ -346,7 +346,7 @@ def _write_atomic(path: str, text: str) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point for ``netscan`` / ``random-bs``."""
+    """Entry point for ``netscan`` / ``irs-netscan``."""
     parser = build_parser()
     args = parser.parse_args(argv)
     _configure_streams()

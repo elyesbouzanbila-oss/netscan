@@ -14,8 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from random_bs import cli
-from random_bs.scanner import Host, NetworkInfo, ScanResult
+from irs_netscan import cli
+from irs_netscan.scanner import Host, NetworkInfo, ScanResult
 
 
 def _fabricated_result() -> ScanResult:

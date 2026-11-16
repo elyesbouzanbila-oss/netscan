@@ -6,10 +6,10 @@ import ipaddress
 import unittest
 from unittest.mock import patch
 
-from random_bs import scanner as scanner_module
-from random_bs.arp import ArpEntry
-from random_bs.icmp import PingResult
-from random_bs.scanner import (
+from irs_netscan import scanner as scanner_module
+from irs_netscan.arp import ArpEntry
+from irs_netscan.icmp import PingResult
+from irs_netscan.scanner import (
     NetworkInfo,
     NetworkScopeError,
     Scanner,

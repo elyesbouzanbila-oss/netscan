@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from random_bs.display import Style, _fit, render_inventory
-from random_bs.scanner import Host
+from irs_netscan.display import Style, _fit, render_inventory
+from irs_netscan.scanner import Host
 
 
 class FitTests(unittest.TestCase):

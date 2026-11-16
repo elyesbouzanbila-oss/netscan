@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from random_bs.arp import (
+from irs_netscan.arp import (
     _is_unicast_ip,
     _is_usable_mac,
     _supplemental_oui_vendors,

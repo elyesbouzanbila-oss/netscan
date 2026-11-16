@@ -1,4 +1,4 @@
-"""random_bs - a dependency-free local network inventory scanner for Windows."""
+"""irs_netscan - a dependency-free local network inventory scanner for Windows."""
 
 from __future__ import annotations
 

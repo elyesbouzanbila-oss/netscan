@@ -1,4 +1,4 @@
-# netscan
+#netscan
 
 A dependency-free local IPv4 inventory scanner for Windows. It combines a
 concurrent ICMP ping sweep with ARP cache inspection, so it maps not only hosts
@@ -18,8 +18,8 @@ ARP.
 ## Install and run
 
 This repository is a uv project with a `src/` layout. The package is
-`random_bs` and it installs two equivalent commands, `netscan` and
-`random-bs`:
+`irs_netscan` and it installs two equivalent commands, `irs-netscan` and
+`netscan`:
 
 ```bash
 uv sync
@@ -29,7 +29,7 @@ uv run netscan --help
 You can also run it without installing:
 
 ```bash
-uv run python -m random_bs.cli --help
+uv run python -m irs_netscan.cli --help
 ```
 
 ## Usage
