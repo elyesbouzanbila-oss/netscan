@@ -7,10 +7,11 @@ ICMP attempt (echo request or the follow-up ARP lookup the TCP/IP stack
 performs) still triggers ARP resolution, and the resulting IP-to-MAC
 mapping stays in the cache for a few minutes.
 
-The curated OUI table below is deliberately small and best effort.  It covers
-the vendors seen most often on home, office and virtual networks.  A bundled
-IEEE OUI snapshot supplies additional fallback labels for 24-, 28- and 36-bit
-prefixes; the longest matching prefix wins, and neither source is a live copy
+The bundled IEEE OUI snapshot (``mac-vendor.txt``) is the primary vendor
+source: it covers 24-, 28- and 36-bit prefixes and the longest matching
+prefix wins.  The small override table below exists only for prefixes the
+snapshot does not list at all, or labels with the registrant or contract
+manufacturer rather than the marketed brand.  Neither source is a live copy
 of the IEEE registry.
 """
 
@@ -264,11 +265,6 @@ def format_mac_bytes(raw: bytes) -> str | None:
     return ":".join(f"{byte:02X}" for byte in raw)
 
 
-def normalize_mac(text: str) -> str | None:
-    """Normalize the common textual MAC formats to colon-separated hex."""
-    return format_mac_bytes(_parse_mac_text(text))
-
-
 def _is_usable_mac(mac: str) -> bool:
     try:
         first = int(mac.split(":", 1)[0], 16)
@@ -311,137 +307,20 @@ def is_locally_administered(mac: str | None) -> bool:
 # ---------------------------------------------------------------------------
 
 _OUI_VENDORS: dict[str, str] = {
-    # Network infrastructure
-    "00000C": "Cisco",
-    "001AA1": "Cisco",
-    "001B54": "Cisco",
-    "00260B": "Cisco",
-    "000585": "Juniper",
-    "2C2172": "Juniper",
-    "000B86": "Aruba",
-    "24DEC6": "Aruba",
-    "00090F": "Fortinet",
-    "704CA5": "Fortinet",
-    "000C42": "MikroTik",
-    "488F5A": "MikroTik",
-    "744D28": "MikroTik",
-    "00156D": "Ubiquiti",
-    "245A4C": "Ubiquiti",
-    "788A20": "Ubiquiti",
+    # Prefixes missing from the bundled snapshot.
     "8C8B5B": "WNC Corporation",
-    "E063DA": "Ubiquiti",
-    "F09FC2": "Ubiquiti",
-    "001D0F": "TP-Link",
-    "50C7BF": "TP-Link",
-    "A42BB0": "TP-Link",
-    "C04A00": "TP-Link",
-    "EC086B": "TP-Link",
-    "00146C": "Netgear",
-    "204E7F": "Netgear",
-    "A00460": "Netgear",
-    "A040A0": "Netgear",
-    "00055D": "D-Link",
-    "001B11": "D-Link",
-    "1C7EE5": "D-Link",
-    # Computers and phones
-    "000393": "Apple",
-    "000A27": "Apple",
-    "001B63": "Apple",
-    "001EC2": "Apple",
-    "3C22FB": "Apple",
-    "A483E7": "Apple",
-    "ACBC32": "Apple",
-    "F01898": "Apple",
-    "001422": "Dell",
-    "001EC9": "Dell",
-    "180373": "Dell",
-    "B82A72": "Dell",
-    "D4BED9": "Dell",
-    "F8B156": "Dell",
-    "001F29": "HP",
-    "3CD92B": "HP",
-    "9457A5": "HP",
-    "D48564": "HP",
-    "001B21": "Intel",
-    "001E64": "Intel",
-    "3C970E": "Intel",
-    "8C1645": "Intel",
-    "A0369F": "Intel",
-    "F0D415": "Intel",
-    "001BFC": "ASUS",
-    "04D4C4": "ASUS",
-    "2C56DC": "ASUS",
-    "AC220B": "ASUS",
-    "005907": "Lenovo",
-    "54EE75": "Lenovo",
-    "E86A64": "Lenovo",
-    "0012FB": "Samsung",
-    "001632": "Samsung",
-    "342387": "Samsung",
-    "8C7712": "Samsung",
-    "E8508B": "Samsung",
-    "0003FF": "Microsoft",
-    "00125A": "Microsoft",
-    "281878": "Microsoft",
-    "7C1E52": "Microsoft",
-    "00E04C": "Realtek",
-    "001C62": "LG Electronics",
-    # Phones, tablets, media and consoles
-    "3C5AB4": "Google",
-    "F4F5D8": "Google",
-    "18B430": "Google Nest",
-    "00FC8B": "Amazon",
-    "44650D": "Amazon",
-    "6837E9": "Amazon",
-    "F0272D": "Amazon",
-    "000E58": "Sonos",
-    "5CAAFD": "Sonos",
-    "B8E937": "Sonos",
-    "B0A737": "Roku",
-    "CC6DA0": "Roku",
-    "D83134": "Roku",
-    "00041F": "Sony",
-    "001315": "Sony",
-    "FC0FE6": "Sony",
-    "0009BF": "Nintendo",
-    "58BDA3": "Nintendo",
-    "98B6E9": "Nintendo",
-    "009EC8": "Xiaomi",
-    "640980": "Xiaomi",
-    "7811DC": "Xiaomi",
-    "00E0FC": "Huawei",
-    "001882": "Huawei",
-    "4846FB": "Huawei",
-    "70723C": "Huawei",
-    # IoT and embedded
-    "B827EB": "Raspberry Pi",
-    "DCA632": "Raspberry Pi",
-    "E45F01": "Raspberry Pi",
-    "240AC4": "Espressif",
-    "30AEA4": "Espressif",
-    "3C71BF": "Espressif",
-    "7C9EBD": "Espressif",
-    "84F3EB": "Espressif",
-    "AC67B2": "Espressif",
-    "DC4F22": "Espressif",
-    "001788": "Philips Lighting",
-    # Printers
-    "000085": "Canon",
-    "001E8F": "Canon",
-    "0000AA": "Xerox",
-    "000048": "Epson",
-    "008077": "Brother",
-    # Virtualisation and storage
-    "000569": "VMware",
-    "000C29": "VMware",
-    "005056": "VMware",
-    "080027": "VirtualBox",
-    "525400": "QEMU/KVM",
-    "001C42": "Parallels",
-    "001132": "Synology",
-    "9009D0": "Synology",
-    "00089B": "QNAP",
-    "245EBE": "QNAP",
+    # Prefixes whose bundled label names the registrant or contract
+    # manufacturer instead of the marketed brand.
+    "000C42": "MikroTik",    # bundled: Routerboard.com
+    "488F5A": "MikroTik",    # bundled: Routerboard.com
+    "744D28": "MikroTik",    # bundled: Routerboard.com
+    "080027": "VirtualBox",  # bundled: PCS Systemtechnik GmbH
+    "00089B": "QNAP",        # bundled: ICP Electronics Inc.
+    "342387": "Samsung",     # bundled: Hon Hai Precision Ind. Co.,Ltd.
+    "3C970E": "Intel",       # bundled: Wistron InfoComm(Kunshan)Co.,Ltd.
+    "8C1645": "Intel",       # bundled: LCFC(Hefei) Electronics Technology
+    "54EE75": "Lenovo",      # bundled: Wistron InfoComm(Kunshan)Co.,Ltd.
+    "E86A64": "Lenovo",      # bundled: LCFC(Hefei) Electronics Technology
 }
 
 
@@ -485,11 +364,12 @@ def _supplemental_oui_vendors() -> dict[str, str]:
 def vendor_for_mac(mac: str | None) -> str:
     """Return a vendor label, or ``randomized`` for a locally administered MAC.
 
-    The most specific bundled prefix wins (36 bits, then 28, then 24), and a
-    curated 24-bit entry wins over the bundled 24-bit list.  A global OUI
-    found in neither returns an empty string; callers render that as ``-``.
-    Locally administered addresses are marked separately because their OUI
-    cannot identify a manufacturer.
+    The most specific bundled snapshot prefix wins (36 bits, then 28, then
+    24); the override table below fills gaps in the snapshot and corrects
+    labels that name a registrant rather than the marketed brand.  A global
+    OUI found in neither returns an empty string; callers render that as
+    ``-``.  Locally administered addresses are marked separately because
+    their OUI cannot identify a manufacturer.
     """
     if not mac:
         return ""
@@ -515,7 +395,6 @@ __all__ = [
     "ArpTable",
     "format_mac_bytes",
     "is_locally_administered",
-    "normalize_mac",
     "read_arp_table",
     "vendor_for_mac",
 ]

@@ -127,7 +127,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(by_ip["192.168.1.20"].state, "up")
         self.assertEqual(by_ip["192.168.1.20"].rtt_ms, 4.5)
         self.assertEqual(by_ip["192.168.1.20"].mac, "B8:27:EB:11:22:33")
-        self.assertEqual(by_ip["192.168.1.20"].vendor, "Raspberry Pi")
+        self.assertEqual(by_ip["192.168.1.20"].vendor, "Raspberry Pi Foundation")
 
         self.assertEqual(by_ip["192.168.1.30"].state, "arp-only")
         self.assertIsNone(by_ip["192.168.1.30"].rtt_ms)
@@ -137,7 +137,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(by_ip["192.168.1.10"].hostname, self.scanner._local_hostname)
 
         self.assertTrue(by_ip["192.168.1.1"].gateway)
-        self.assertEqual(by_ip["192.168.1.1"].vendor, "Intel")
+        self.assertEqual(by_ip["192.168.1.1"].vendor, "Intel Corporate")
         self.assertEqual(
             [host.ip for host in hosts if host.gateway],
             ["192.168.1.1"],

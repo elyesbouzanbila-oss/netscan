@@ -10,7 +10,6 @@ from irs_netscan.arp import (
     _supplemental_oui_vendors,
     format_mac_bytes,
     is_locally_administered,
-    normalize_mac,
     vendor_for_mac,
 )
 
@@ -32,22 +31,6 @@ class MacFormattingTests(unittest.TestCase):
         for length in (0, 1, 5, 7, 9):
             with self.subTest(length=length):
                 self.assertIsNone(format_mac_bytes(b"\x00" * length))
-
-    def test_normalize_accepts_common_separators(self) -> None:
-        expected = "B8:27:EB:11:22:33"
-        for text in (
-            "B8:27:EB:11:22:33",
-            "b8-27-eb-11-22-33",
-            "b827.eb11.2233",
-            "B827EB112233",
-        ):
-            with self.subTest(text=text):
-                self.assertEqual(normalize_mac(text), expected)
-
-    def test_normalize_rejects_incomplete_or_non_hex(self) -> None:
-        for text in ("", "00:11:22:33:44", "00:11:22:33:44:5", "not-a-mac"):
-            with self.subTest(text=text):
-                self.assertIsNone(normalize_mac(text))
 
 
 class MacValidityTests(unittest.TestCase):
@@ -109,15 +92,25 @@ class LocallyAdministeredTests(unittest.TestCase):
 
 
 class VendorTests(unittest.TestCase):
-    def test_known_oui(self) -> None:
-        self.assertEqual(vendor_for_mac("B8:27:EB:11:22:33"), "Raspberry Pi")
-        self.assertEqual(vendor_for_mac("b8-27-eb-11-22-33"), "Raspberry Pi")
-        self.assertEqual(vendor_for_mac("F0:D4:15:6C:9B:D4"), "Intel")
+    def test_bundled_snapshot_labels(self) -> None:
+        self.assertEqual(vendor_for_mac("B8:27:EB:11:22:33"), "Raspberry Pi Foundation")
+        self.assertEqual(vendor_for_mac("b8-27-eb-11-22-33"), "Raspberry Pi Foundation")
+        self.assertEqual(vendor_for_mac("F0:D4:15:6C:9B:D4"), "Intel Corporate")
         self.assertEqual(vendor_for_mac("8C:8B:5B:42:B1:53"), "WNC Corporation")
 
-    def test_curated_label_wins_over_bundled_list(self) -> None:
-        # mac-vendor.txt calls this prefix "Raspberry Pi Foundation".
-        self.assertEqual(vendor_for_mac("B8:27:EB:11:22:33"), "Raspberry Pi")
+    def test_override_prefixes(self) -> None:
+        """Overrides fix labels the snapshot gets wrong or does not list."""
+        cases = {
+            "00:0C:42": "MikroTik",         # bundled: Routerboard.com
+            "08:00:27": "VirtualBox",       # bundled: PCS Systemtechnik GmbH
+            "00:08:9B": "QNAP",             # bundled: ICP Electronics Inc.
+            "34:23:87": "Samsung",          # bundled: Hon Hai Precision Ind.
+            "3C:97:0E": "Intel",            # bundled: Wistron InfoComm
+            "8C:8B:5B": "WNC Corporation",  # absent from the snapshot
+        }
+        for prefix, vendor in cases.items():
+            with self.subTest(prefix=prefix):
+                self.assertEqual(vendor_for_mac(f"{prefix}:00:00:01"), vendor)
 
     def test_bundled_list_resolves_an_uncurated_prefix(self) -> None:
         self.assertEqual(vendor_for_mac("00:00:0D:00:00:01"), "FIBRONICS LTD.")
@@ -151,22 +144,22 @@ class VendorTests(unittest.TestCase):
             with self.subTest(mac=mac):
                 self.assertEqual(vendor_for_mac(mac), "")
 
-    def test_extended_oui_table(self) -> None:
+    def test_bundled_labels_for_common_prefixes(self) -> None:
         cases = {
-            "00:26:0B": "Cisco",
-            "AC:BC:32": "Apple",
-            "D4:BE:D9": "Dell",
-            "A0:36:9F": "Intel",
-            "F0:D4:15": "Intel",
+            "00:26:0B": "Cisco Systems, Inc",
+            "AC:BC:32": "Apple, Inc.",
+            "D4:BE:D9": "Dell Inc.",
+            "A0:36:9F": "Intel Corporate",
+            "F0:D4:15": "Intel Corporate",
             "8C:8B:5B": "WNC Corporation",
-            "AC:22:0B": "ASUS",
-            "C0:4A:00": "TP-Link",
-            "EC:08:6B": "TP-Link",
-            "A0:04:60": "Netgear",
-            "F0:9F:C2": "Ubiquiti",
-            "00:18:82": "Huawei",
-            "7C:9E:BD": "Espressif",
-            "DC:4F:22": "Espressif",
+            "AC:22:0B": "ASUSTek COMPUTER INC.",
+            "C0:4A:00": "TP-LINK TECHNOLOGIES CO.,LTD.",
+            "EC:08:6B": "TP-LINK TECHNOLOGIES CO.,LTD.",
+            "A0:04:60": "NETGEAR",
+            "F0:9F:C2": "Ubiquiti Inc",
+            "00:18:82": "HUAWEI TECHNOLOGIES CO.,LTD",
+            "7C:9E:BD": "Espressif Inc.",
+            "DC:4F:22": "Espressif Inc.",
         }
         for prefix, vendor in cases.items():
             with self.subTest(prefix=prefix):

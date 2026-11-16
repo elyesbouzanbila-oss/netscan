@@ -9,7 +9,6 @@ and legacy console code pages.
 from __future__ import annotations
 
 import ctypes
-import logging
 import os
 import shutil
 import sys
@@ -17,8 +16,6 @@ from datetime import datetime
 from typing import TextIO
 
 from .scanner import Host, NetworkInfo, ScanProgress, ScanResult
-
-LOGGER = logging.getLogger(__name__)
 
 _RESET = "\x1b[0m"
 _BOLD = "\x1b[1m"
