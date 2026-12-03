@@ -72,6 +72,31 @@ Skip DNS, query NetBIOS names, and keep watching every 30 seconds:
 uv run netscan --cidr 192.168.1.0/24 --no-resolve --netbios --watch 30
 ```
 
+## Windows GUI
+
+`src/irs_netscan/gui.py` is a windowed front end built with the standard
+library's tkinter, so it adds no packages. It drives the same scanner as the
+CLI and writes the same CSV and JSON exports.
+
+```bash
+uv run pythonw -m irs_netscan.gui   # pythonw keeps the console hidden
+```
+
+With the `uv` project installed, double-clicking `netscan-gui.pyw` also
+starts it.
+
+- **Subnet** takes the same `--cidr` value; leave it blank to auto-detect a /24.
+- **Timeout**, **Workers**, **Resolve hostnames** and **NetBIOS names** match the
+  CLI options.
+- **Rescan every** repeats the scan on an interval (like `--watch`). Devices
+  that appeared since the previous scan are highlighted green and listed as
+  `NEW` in the status bar; devices that disappeared are listed as `GONE`.
+- **Stop** ends a running scan early. Probes already sent finish within the
+  timeout and are reported, so a few hosts may still appear.
+- Click a column heading to sort; `Ctrl+C` copies the selected rows (or all
+  rows) to the clipboard as tab-separated text.
+- **Export CSV…** and **Export JSON…** save the last completed inventory.
+
 ## What it finds
 
 After the sweep, stdout contains a final inventory table:
