@@ -40,7 +40,7 @@ from .icmp import IcmpPinger, PingResult
 
 LOGGER = logging.getLogger(__name__)
 
-MAX_HOSTS = 4096
+MAX_HOSTS = 2**16  # A /16 is the largest subnet this tool scans.
 DEFAULT_PREFIX = 24
 _MAX_SCAN_SECONDS = 120.0
 _CREATE_NO_WINDOW = 0x0800_0000

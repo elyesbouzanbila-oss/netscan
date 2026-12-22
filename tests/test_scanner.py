@@ -55,9 +55,20 @@ class DetectNetworkTests(unittest.TestCase):
         with self.assertRaisesRegex(NetworkScopeError, "prefix length"):
             detect_network("192.168.1.0")
 
+    def test_maximum_range_is_a_slash_sixteen(self) -> None:
+        with (
+            patch.object(scanner_module, "list_ipv4_adapters", return_value=[]),
+            patch.object(scanner_module, "_detect_via_ipconfig", return_value=None),
+        ):
+            info = detect_network("10.0.0.0/16")
+
+        self.assertEqual(info.ip_network, ipaddress.IPv4Network("10.0.0.0/16"))
+        self.assertEqual(info.ip_network.num_addresses, 2**16)
+
     def test_oversized_range_is_rejected(self) -> None:
-        with self.assertRaises(NetworkScopeError):
-            detect_network("10.0.0.0/8")
+        for cidr in ("10.0.0.0/15", "10.0.0.0/8"):
+            with self.subTest(cidr=cidr), self.assertRaises(NetworkScopeError):
+                detect_network(cidr)
 
     def test_ipv6_is_rejected(self) -> None:
         with self.assertRaisesRegex(NetworkScopeError, "IPv4"):

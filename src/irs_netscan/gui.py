@@ -4,11 +4,16 @@ The window drives the same :class:`~irs_netscan.scanner.Scanner` as the CLI
 and only replaces the terminal display. Scans run on a worker thread; the
 thread hands progress and results to the UI through a queue that the Tk event
 loop polls, so the window never blocks on a ping.
+
+Besides the table, two canvas views visualise the inventory: a **Map** with one
+cell per address of the scanned subnet, and a **Topology** with this PC at the
+centre and every discovered device around it.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import math
 import queue
 import sys
 import threading
@@ -43,6 +48,74 @@ _COLUMNS = (
 )
 _NEW_TAG = "new"
 _STATE_TAGS = {"self": "self", "up": "up", "arp-only": "arp-only"}
+_MAP_MARGIN_X = 84  # room for the row address labels
+_MAP_MARGIN_Y = 22  # room for the column labels
+_TOPOLOGY_RING_SLOTS = 6  # ring k around this PC holds 6*k devices
+_COLORS = {
+    "empty": "#e9ebee",
+    "grid": "#ffffff",
+    "reserved": "#cfd3d8",
+    "up": "#2da44e",
+    "arp-only": "#d4a72c",
+    "self": "#0969da",
+    "new": "#cf222e",
+    "gateway": "#1f2328",
+    "select": "#000000",
+    "text": "#57606a",
+    "edge": "#c3c7cf",
+}
+
+
+def _grid_shape(prefix_length: int) -> tuple[int, int]:
+    """Return ``(columns, rows)`` of a near-square grid with one cell per address."""
+    bits = 32 - prefix_length
+    return 1 << ((bits + 1) // 2), 1 << (bits // 2)
+
+
+def _ring_counts(count: int) -> list[int]:
+    """Devices per ring around this PC: ring 1 holds 6, ring 2 holds 12, and so on."""
+    rings = []
+    while count > 0:
+        slots = _TOPOLOGY_RING_SLOTS * (len(rings) + 1)
+        rings.append(min(slots, count))
+        count -= slots
+    return rings
+
+
+class _Tooltip:
+    """Small borderless label that follows the cursor over a canvas."""
+
+    def __init__(self, widget: tk.Canvas) -> None:
+        self._widget = widget
+        self._window: tk.Toplevel | None = None
+        self._label: tk.Label | None = None
+
+    def show(self, x: int, y: int, text: str) -> None:
+        if self._window is None:
+            self._window = tk.Toplevel(self._widget)
+            self._window.wm_overrideredirect(True)
+            self._window.wm_attributes("-topmost", True)
+            self._label = tk.Label(
+                self._window,
+                text=text,
+                justify="left",
+                relief="solid",
+                borderwidth=1,
+                padx=6,
+                pady=3,
+                background="#fbfbf9",
+                foreground="#24292f",
+                font=("Segoe UI", 9),
+            )
+            self._label.pack()
+        else:
+            self._label.configure(text=text)
+        self._window.wm_geometry(f"+{x}+{y}")
+
+    def hide(self) -> None:
+        if self._window is not None:
+            self._window.destroy()
+            self._window = None
 
 def _format_rtt(rtt_ms: float | None) -> str:
     if rtt_ms is None:
@@ -82,6 +155,13 @@ class NetscanApp:
         self._last_result: ScanResult | None = None
         self._previous_ips: set[str] | set() = set()
         self._hosts: dict[str, Host] = {}
+        self._network: NetworkInfo | None = None
+        self._new_ips: set[str] = set()
+        self._selected_ip: str | None = None
+        self._redraw_id: str | None = None
+        self._map_geometry: tuple[int, int, int] = (1, 1, 1)
+        self._font = ("Segoe UI", 9)
+        self._small_font = ("Segoe UI", 8)
         self._scanning = False
         self._sort_state: tuple[str, bool] = ("ip", False)
         root.title("netscan")
@@ -122,7 +202,7 @@ class NetscanApp:
 
         self._build_options(outer)
         self._build_toolbar(outer)
-        self._build_table(outer)
+        self._build_views(outer)
         self._build_status(outer)
 
     def _build_options(self, parent: ttk.Frame) -> None:
@@ -208,8 +288,318 @@ class NetscanApp:
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
 
+        self.table.bind("<<TreeviewSelect>>", self._on_table_select)
         self.table.bind("<Control-c>", lambda _event: self._copy_rows())
         self.table.bind("<Control-s>", lambda _event: self._export("csv"))
+
+    # ---------------------------------------------------------------- views
+
+    def _build_views(self, parent: ttk.Frame) -> None:
+        self.views = ttk.Notebook(parent)
+        self.views.pack(fill="both", expand=True)
+        self.map_canvas = self._canvas_tab("Map", scrollable=True)
+        self.topology_canvas = self._canvas_tab("Topology")
+        self.table_frame = ttk.Frame(self.views, padding=(0, 4, 0, 0))
+        self.views.add(self.table_frame, text="Table")
+        self._build_table(self.table_frame)
+        self.views.bind("<<NotebookTabChanged>>", lambda _event: self._redraw_views())
+        self.map_tooltip = _Tooltip(self.map_canvas)
+        self.topology_tooltip = _Tooltip(self.topology_canvas)
+        for canvas, tooltip in (
+            (self.map_canvas, self.map_tooltip),
+            (self.topology_canvas, self.topology_tooltip),
+        ):
+            canvas.bind("<Configure>", lambda _event: self._redraw_views())
+            canvas.bind("<Motion>", lambda e, c=canvas, t=tooltip: self._on_canvas_motion(c, t, e))
+            canvas.bind("<Leave>", lambda _event, t=tooltip: t.hide())
+            canvas.bind("<Button-1>", self._on_canvas_click)
+            canvas.bind("<Double-Button-1>", lambda _event: self.views.select(self.table_frame))
+        self.detail_var = tk.StringVar()
+        ttk.Label(parent, textvariable=self.detail_var, style="Status.TLabel").pack(
+            fill="x", pady=(6, 0)
+        )
+
+    def _canvas_tab(self, title: str, *, scrollable: bool = False) -> tk.Canvas:
+        frame = ttk.Frame(self.views)
+        self.views.add(frame, text=title)
+        canvas = tk.Canvas(frame, background="#ffffff", highlightthickness=0)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        if scrollable:
+            vsb = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
+            hsb = ttk.Scrollbar(frame, orient="horizontal", command=canvas.xview)
+            canvas.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+            vsb.grid(row=0, column=1, sticky="ns")
+            hsb.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        return canvas
+
+    def _redraw_views(self) -> None:
+        """Coalesce the many resize/progress notifications into one redraw."""
+        if self._redraw_id is not None:
+            self.root.after_cancel(self._redraw_id)
+        self._redraw_id = self.root.after(20, self._redraw_now)
+
+    def _redraw_now(self) -> None:
+        self._redraw_id = None
+        for canvas, draw in (
+            (self.map_canvas, self._draw_map),
+            (self.topology_canvas, self._draw_topology),
+        ):
+            if canvas.winfo_ismapped() and canvas.winfo_width() > 1:
+                draw()
+
+    def _draw_placeholder(self, canvas: tk.Canvas, text: str) -> None:
+        canvas.configure(scrollregion="")
+        canvas.create_text(
+            16, 16, anchor="nw", text=text, fill=_COLORS["text"], font=self._font
+        )
+
+    def _draw_map(self) -> None:
+        """One cell per address of the subnet; the row and column labels give its IP."""
+        canvas = self.map_canvas
+        canvas.delete("all")
+        network = self._network
+        if network is None:
+            self._draw_placeholder(canvas, "Run a scan to map the subnet.")
+            return
+        colors = _COLORS
+        net = network.ip_network
+        columns, rows = _grid_shape(net.prefixlen)
+        total = net.num_addresses
+        left, top = _MAP_MARGIN_X, _MAP_MARGIN_Y
+        width = max(60, canvas.winfo_width() - left - 12)
+        height = max(60, canvas.winfo_height() - top - 40)
+        cell = max(3, min(width // columns, height // rows, 28))
+        grid_width, grid_height = columns * cell, rows * cell
+        self._map_geometry = (cell, columns, rows)
+
+        def box(index: int) -> tuple[float, float, float, float]:
+            row, column = divmod(index, columns)
+            x, y = left + column * cell, top + row * cell
+            return x, y, x + cell, y + cell
+
+        canvas.create_rectangle(
+            left, top, left + grid_width, top + grid_height, fill=colors["empty"], outline=colors["grid"]
+        )
+        if cell >= 7:
+            for column in range(1, columns):
+                x = left + column * cell
+                canvas.create_line(x, top, x, top + grid_height, fill=colors["grid"])
+            for row in range(1, rows):
+                y = top + row * cell
+                canvas.create_line(left, y, left + grid_width, y, fill=colors["grid"])
+        base = int(net.network_address)
+        if total > 2:
+            outline = colors["grid"] if cell >= 7 else colors["reserved"]
+            for index in (0, total - 1):
+                canvas.create_rectangle(*box(index), fill=colors["reserved"], outline=outline)
+
+        for host in self._hosts.values():
+            index = int(ipaddress.IPv4Address(host.ip)) - base
+            if not 0 <= index < total:
+                continue
+            is_new = host.ip in self._new_ips
+            fill = colors[host.state] if host.state in ("self", "arp-only") else colors["up"]
+            canvas.create_rectangle(
+                *box(index),
+                fill=fill,
+                outline=colors["new"] if is_new else colors["grid"],
+                width=2 if is_new else 1,
+                tags=("host", host.ip),
+            )
+            if host.gateway and cell >= 9:
+                x0, y0, x1, y1 = box(index)
+                canvas.create_oval(
+                    x0 + 3, y0 + 3, x1 - 3, y1 - 3,
+                    fill="#ffffff", outline="", tags=("host", host.ip),
+                )
+        if self._selected_ip in self._hosts:
+            index = int(ipaddress.IPv4Address(self._selected_ip)) - base
+            canvas.create_rectangle(
+                *box(index), outline=colors["select"], width=2, dash=(2, 2), tags=("host", self._selected_ip)
+            )
+
+        step = max(1, rows // 16, (14 + cell - 1) // cell)
+        for row in range(0, rows, step):
+            address = net.network_address + row * columns
+            canvas.create_text(
+                left - 6, top + row * cell + 1, anchor="ne", text=str(address),
+                fill=colors["text"], font=self._small_font,
+            )
+        if columns <= 16:
+            for column in range(columns):
+                octet = int(net.network_address + column) & 255
+                canvas.create_text(
+                    left + column * cell + cell / 2, top - 4, anchor="s", text=str(octet),
+                    fill=colors["text"], font=self._small_font,
+                )
+
+        legend = (
+            ("This PC", "self", False),
+            ("Responding", "up", False),
+            ("ARP only", "arp-only", False),
+            ("New since last scan", "new", False),
+            ("Gateway (white dot)", "up", True),
+            ("Network / broadcast", "reserved", False),
+            ("Unused", "empty", False),
+        )
+        x, y = left, top + grid_height + 14
+        for text, key, dot in legend:
+            canvas.create_rectangle(x, y, x + 10, y + 10, fill=colors[key], outline=colors[key])
+            if dot:
+                canvas.create_oval(x + 3, y + 3, x + 7, y + 7, fill="#ffffff", outline="")
+            canvas.create_text(
+                x + 14, y + 5, anchor="w", text=text, fill=colors["text"], font=self._small_font
+            )
+            x += 30 + 6.2 * len(text)
+        canvas.configure(scrollregion=(0, 0, left + grid_width + 12, y + 24))
+
+    def _draw_topology(self) -> None:
+        """This PC at the centre; every other device on a ring around it."""
+        canvas = self.topology_canvas
+        canvas.delete("all")
+        network = self._network
+        if network is None:
+            self._draw_placeholder(canvas, "Run a scan to draw the devices around this PC.")
+            return
+        colors = _COLORS
+        hosts = [host for host in self._hosts.values() if host.state != "self"]
+        hosts.sort(key=lambda host: (not host.gateway, ipaddress.IPv4Address(host.ip)))
+        count = len(hosts)
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        cx, cy = width / 2, height / 2
+        radius = 6 if count <= 600 else 3
+        rings = _ring_counts(count)
+        available = max(30.0, min(width, height) / 2 - 44)
+        gap = 84.0 if count <= 40 else 2 * radius + 8.0
+        if rings:
+            gap = min(gap, max(2.0, (available - radius) / len(rings)))
+            labeled = count <= 40 and gap >= 40
+            if gap < 2 * radius + 2:
+                radius = max(1.5, (gap - 2) / 2)
+        else:
+            labeled = False
+        positions = []
+        for ring, slots in enumerate(rings, start=1):
+            r = ring * gap
+            for i in range(slots):
+                angle = 2 * math.pi * i / slots + ring * 0.37
+                positions.append((cx + r * math.cos(angle), cy + r * math.sin(angle)))
+        if count <= 1500:
+            for x, y in positions:
+                canvas.create_line(cx, cy, x, y, fill=colors["edge"])
+
+        for host, (x, y) in zip(hosts, positions):
+            r = radius + 3 if host.gateway else radius
+            is_new = host.ip in self._new_ips
+            fill = colors["arp-only"] if host.state == "arp-only" else colors["up"]
+            outline = colors["new"] if is_new else colors["gateway"] if host.gateway else fill
+            canvas.create_oval(
+                x - r, y - r, x + r, y + r,
+                fill=fill, outline=outline, width=2 if is_new or host.gateway else 1,
+                tags=("host", host.ip),
+            )
+            if labeled or host.gateway:
+                name = host.hostname or host.netbios or host.ip
+                text = f"{name} (gateway)" if host.gateway else name
+                canvas.create_text(
+                    x, y + r + 3, anchor="n", text=text[:20], fill="#24292f",
+                    font=self._small_font, tags=("host", host.ip),
+                )
+        if self._selected_ip in {host.ip for host in hosts}:
+            index = next(i for i, host in enumerate(hosts) if host.ip == self._selected_ip)
+            x, y = positions[index]
+            r = radius + 6
+            canvas.create_oval(
+                x - r, y - r, x + r, y + r, outline=colors["select"], width=2, dash=(2, 2)
+            )
+
+        r = 13 if radius >= 6 else radius + 4
+        local_tags = ("host", network.local_ip) if network.local_ip else ()
+        canvas.create_oval(
+            cx - r, cy - r, cx + r, cy + r,
+            fill=colors["self"], outline="#ffffff", width=2, tags=local_tags,
+        )
+        caption = "This PC" + (f"\n{network.local_ip}" if network.local_ip else "")
+        canvas.create_text(
+            cx, cy + r + 4, anchor="n", text=caption, fill="#24292f", font=self._font, tags=local_tags
+        )
+        canvas.create_text(
+            10, height - 10, anchor="sw",
+            text=(
+                f"Devices reachable from this PC on {network.interface or 'the LAN'}. "
+                "Lines show reachability, not physical wiring."
+            ),
+            fill=colors["text"], font=self._small_font,
+        )
+
+    def _describe(self, host: Host) -> str:
+        lines = [host.ip + ("   gateway" if host.gateway else "")]
+        name = host.hostname or host.netbios
+        if name:
+            lines.append(name)
+        hardware = host.mac or "MAC unknown"
+        if host.vendor:
+            hardware += f"   {host.vendor}"
+        lines.append(hardware)
+        lines.append(f"{_state_label(host.state)}   RTT {_format_rtt(host.rtt_ms)}")
+        if host.ip in self._new_ips:
+            lines.append("New since the previous scan")
+        return "\n".join(lines)
+
+    def _canvas_host(self, canvas: tk.Canvas, x: float, y: float) -> Host | None:
+        """Host drawn at canvas coordinates ``(x, y)``, if any."""
+        if canvas is self.map_canvas:
+            if self._network is None:
+                return None
+            cell, columns, rows = self._map_geometry
+            column, row = int((x - _MAP_MARGIN_X) // cell), int((y - _MAP_MARGIN_Y) // cell)
+            if not (0 <= column < columns and 0 <= row < rows):
+                return None
+            address = self._network.ip_network.network_address + (row * columns + column)
+            return self._hosts.get(str(address))
+        # Topmost item first; labels are tagged with their host as well.
+        for item in reversed(canvas.find_overlapping(x - 1, y - 1, x + 1, y + 1)):
+            for tag in canvas.gettags(item):
+                if tag in self._hosts:
+                    return self._hosts[tag]
+        return None
+
+    def _on_canvas_motion(
+        self, canvas: tk.Canvas, tooltip: _Tooltip, event: tk.Event
+    ) -> None:
+        host = self._canvas_host(canvas, canvas.canvasx(event.x), canvas.canvasy(event.y))
+        if host is None:
+            tooltip.hide()
+            canvas.configure(cursor="")
+            self._show_detail(self._hosts.get(self._selected_ip))
+            return
+        canvas.configure(cursor="hand2")
+        tooltip.show(event.x_root + 14, event.y_root + 18, self._describe(host))
+        self._show_detail(host)
+
+    def _on_canvas_click(self, event: tk.Event) -> None:
+        canvas = event.widget
+        host = self._canvas_host(canvas, canvas.canvasx(event.x), canvas.canvasy(event.y))
+        if host is not None:
+            self._select_ip(host.ip)
+
+    def _select_ip(self, ip: str) -> None:
+        if self.table.exists(ip):
+            self.table.selection_set(ip)
+            self.table.focus(ip)
+            self.table.see(ip)
+            self._on_table_select()
+
+    def _on_table_select(self, _event: tk.Event | None = None) -> None:
+        selection = self.table.selection()
+        self._selected_ip = selection[0] if selection else None
+        self._show_detail(self._hosts.get(self._selected_ip))
+        self._redraw_views()
+
+    def _show_detail(self, host: Host | None) -> None:
+        self.detail_var.set(" · ".join(self._describe(host).splitlines()) if host else "")
 
     def _build_status(self, parent: ttk.Frame) -> None:
         self.status_var = tk.StringVar()
@@ -243,7 +633,7 @@ class NetscanApp:
         }
 
     def start_scan(self) -> None:
-        if self._worker is not None:
+        if self._scanning:
             return
         try:
             options = self._read_options()
@@ -343,6 +733,8 @@ class NetscanApp:
         self.root.after(_POLL_MS, self._poll)
 
     def _on_network(self, network: NetworkInfo) -> None:
+        self._network = network
+        self._redraw_views()
         local = network.local_ip or "?"
         self._set_status(f"Scanning {network.ip_network} via {network.interface or local} (this PC: {local})")
 
@@ -416,16 +808,25 @@ class NetscanApp:
     def _clear_table(self) -> None:
         self.table.delete(*self.table.get_children())
         self._hosts = {}
+        self._network = None
+        self._new_ips = set()
+        self._selected_ip = None
         self.summary_var.set("")
+        self.detail_var.set("")
+        self._redraw_views()
 
-    def _show_hosts(self, hosts: list[Host], *, final: bool, new_ips: set[str] = frozenset()) -> None:
+    def _show_hosts(
+        self, hosts: list[Host], *, final: bool, new_ips: set[str] | None = None
+    ) -> None:
+        if new_ips is not None:
+            self._new_ips = set(new_ips)
         rows = self._sorted_rows(hosts)
         self._hosts = {host.ip: host for host in hosts}
         table = self.table
         table.delete(*table.get_children())
         for index, host in enumerate(rows):
             tags = [_STATE_TAGS.get(host.state, "up")]
-            if host.ip in new_ips:
+            if host.ip in self._new_ips:
                 tags.insert(0, _NEW_TAG)
             elif index % 2:
                 tags.append("odd")
@@ -437,6 +838,7 @@ class NetscanApp:
                 tags=tags,
             )
         self.summary_var.set(f"{len(hosts)} hosts" + ("" if final else " (so far)"))
+        self._redraw_views()
 
     def _cells(self, host: Host) -> tuple[str, ...]:
         ip = host.ip + (" *" if host.gateway else "")
@@ -514,6 +916,7 @@ def main() -> int:
         print(f"{APP_NAME}: the GUI requires Windows.", file=sys.stderr)
         return 1
     root = tk.Tk()
+    root.geometry("980x640")
     NetscanApp(root)
     root.mainloop()
     return 0

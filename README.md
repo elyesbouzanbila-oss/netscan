@@ -97,6 +97,24 @@ starts it.
   rows) to the clipboard as tab-separated text.
 - **Export CSV…** and **Export JSON…** save the last completed inventory.
 
+### The Map and Topology views
+
+The results live in tabs: **Map**, **Topology** and **Table**.
+
+- **Map** draws one cell per address of the scanned subnet, so you can see the
+  neighbourhood at a glance. Green cells answer ping, amber cells are ARP only,
+  the blue cell is this PC and a white dot marks the gateway. Cells newly
+  appearing since the previous scan get a red border. The row and column labels
+  give each cell its address; the layout scales from a /30 up to a /16.
+- **Topology** places this PC in the centre and every discovered device around
+  it, gateway first. Lines show reachability, not physical wiring.
+- Hovering a device in either view shows its details in a tooltip and the
+  detail line under the tabs; clicking selects it in the table, and double-
+  clicking jumps to the **Table** tab.
+
+The Map tab is scrollable for large ranges. Both views redraw live while a
+scan is running, so devices appear as they are found.
+
 ## What it finds
 
 After the sweep, stdout contains a final inventory table:
@@ -144,7 +162,7 @@ on its own line as soon as it is found, followed by the complete table.
    and physical Ethernet/Wi-Fi adapters win over virtual ones. If the API is
    unavailable, the tool parses `ipconfig` instead. Auto-detection scans a /24
    around the local address even if the interface has a larger prefix; use
-   `--cidr` for anything else. The maximum accepted range is /20 (4094 hosts).
+   `--cidr` for anything else. The maximum accepted range is /16 (65,534 hosts).
 2. **ICMP sweep.** Every host address is probed concurrently with
    `ThreadPoolExecutor` (64 workers by default). The preferred probe is
    `IcmpSendEcho` from `iphlpapi.dll`, which needs no administrator privileges.
